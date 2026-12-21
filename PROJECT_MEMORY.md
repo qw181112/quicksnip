@@ -20,7 +20,7 @@
 
 | 檔案 | 說明 | 是否納入版控 |
 | --- | --- | --- |
-| `QuickSnip.cs` | 主程式完整原始碼（約 3,172 行） | 是 |
+| `QuickSnip.cs` | 主程式完整原始碼（約 3,793 行） | 是 |
 | `app.manifest` | PerMonitorV2 高 DPI 應用程式資訊清單 | 是 |
 | `make_icon.ps1` | 透過 PowerShell 動態產生 `app.ico` 圖示 | 是 |
 | `build.bat` | 一鍵關閉舊程序、產生圖示、編譯並啟動 `QuickSnip.exe` | 是 |
@@ -50,13 +50,13 @@
 | `Program` | L56 | 程式進入點、單實例 `Mutex` 保護、全域未處理例外攔截 |
 | `HotkeyWindow` | L102 | 隱藏原生視窗，透過 `user32.dll` 註冊與監聽 `F1` / `Shift+F1` 全域熱鍵 |
 | `LongCaptureEngine` | L166 | 捲動長截圖核心引擎（自動捲動、畫面比對與無縫拼接） |
-| `LongCaptureStatusForm` | L592 | 長截圖進行中的狀態浮動視窗 |
-| `TrayApplicationContext` | L711 | 系統匣圖示、右鍵選單、截圖流程排程與生命週期管理 |
-| `PinWindowForm` | L1204 | 截圖置頂釘選浮動視窗 |
-| `CaptureToastForm` | L1337 | 截圖完成／複製剪貼簿等輕量通知提示 |
-| `AnnotationTool` / `PillIconKind` / `ModernPillButton` / `ColorDotButton` / `SizeDotButton` / `AnnotationAction` / `TextDragMode` | L1507–1796 | 標註編輯器自繪 UI 元件與標註資料結構 |
-| `EditorForm` | L1798 | 截圖標註編輯器主視窗（繪圖、文字拖曳縮放、復原、存檔、釘選等） |
-| `DoubleBufferedPanel` / `CaptureForm` | L2915–3172 | 全螢幕區域框選截圖覆蓋層（雙緩衝防閃爍） |
+| `LongCaptureStatusForm` | L639 | 長截圖進行中的狀態浮動視窗 |
+| `TrayApplicationContext` | L758 | 系統匣圖示、右鍵選單、截圖流程排程與生命週期管理 |
+| `PinWindowForm` | L1251 | 截圖置頂釘選浮動視窗 |
+| `CaptureToastForm` | L1384 | 截圖完成／複製剪貼簿等輕量通知提示 |
+| `AnnotationTool` / `PillIconKind` / `ModernPillButton` / `ColorDotButton` / `SizeDotButton` / `AnnotationAction` / `SegmentedToggle` / `TextDragMode` / `ImeProxyTextBox` | L1554–2096 | 標註編輯器自繪 UI 元件、標註資料結構與透明 IME 組字代理層 |
+| `EditorForm` | L2098 | 截圖標註編輯器主視窗（繪圖、透明 WYSIWYG 文字拖曳縮放、復原、存檔、釘選等） |
+| `DoubleBufferedPanel` / `CaptureForm` | L3543–3793 | 全螢幕區域框選截圖覆蓋層（雙緩衝防閃爍） |
 
 ---
 
