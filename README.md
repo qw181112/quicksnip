@@ -3,10 +3,18 @@
 > **100% Free, Zero-Dependency Windows 11 Screenshot & Long-Capture Suite** — compiled from a single C# 5.0 source file via built-in .NET Framework `csc.exe`, featuring pixel-exact scrolling long capture, PerMonitorV2 high-DPI WYSIWYG dark annotation editor, and always-on-top desktop pin.
 
 [![CI](https://github.com/qw181112/quicksnip/actions/workflows/ci.yml/badge.svg)](https://github.com/qw181112/quicksnip/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Desktop-v1.0.0-60cdff?style=flat-square)](QuickSnip.cs)
+[![Release](https://img.shields.io/github/v/release/qw181112/quicksnip?style=flat-square&color=60cdff&label=Release)](https://github.com/qw181112/quicksnip/releases)
 [![C# 5.0](https://img.shields.io/badge/C%23%205.0-.NET%20Framework%204.x-512bd4?style=flat-square)](build.bat)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-10b981?style=flat-square)](QuickSnip.cs)
 [![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
+
+---
+
+## 🖼️ 介面預覽
+
+![QuickSnip 深色高 DPI 標註編輯器](assets/editor_preview.png)
+
+> **極簡雙層深色標註介面**：8 類核心工具搭配分段膠囊上下文次工具列（`[□|○]` 形狀、`[──|--]` 實線／虛線），支援 PerMonitorV2 高 DPI、平滑縮放平移與全透明所見即所得文字輸入。
 
 ---
 
@@ -70,14 +78,20 @@
 | `setup_admin_task.ps1` | 建立 `QuickSnip_Admin` 排程工作之 PowerShell 腳本 |
 | `tests/LongCaptureTests.cs` | 零依賴長截圖拼接演算法自動化驗證測試 |
 | `.github/workflows/ci.yml` | GitHub Actions 自動編譯與測試品質門檻（CI Quality Gate） |
+| `.github/workflows/release.yml` | 推送 `v*` 標籤時自動編譯、驗測並發佈 Release 與 SHA256 |
+| `assets/editor_preview.png` | 深色標註編輯器實機介面預覽圖 |
 | `LICENSE` | MIT 授權條款 |
 
 > 本機編譯／執行後產生的 `QuickSnip.exe`、`app.ico` 與 `long_capture_log.txt` 皆已列入 `.gitignore`，不納入版控。
 
 ---
 
-## 🛠️ 編譯與更新步驟
+## 🛠️ 快速下載或自行編譯
 
+### 方式一：直接下載（最快速）
+前往 [Releases 頁面](https://github.com/qw181112/quicksnip/releases) 下載最新版的 `QuickSnip.exe`（附 `SHA256SUMS.txt` 校驗檔），免安裝直接雙擊執行即可常駐系統列。
+
+### 方式二：本機零依賴自行編譯
 > **零外部依賴**：不需安裝 Visual Studio 或 .NET SDK，Windows 10 / 11 內建 `.NET Framework 4.x` 即可直接編譯。
 
 1. 若已有舊版執行中，先從系統列右鍵「結束」執行中的 `QuickSnip.exe`（若以管理員權限常駐，需先結束或以系統管理員身分執行 `build.bat`，避免出現 `error CS0016` 檔案鎖定錯誤）。

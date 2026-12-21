@@ -33,6 +33,8 @@
 | `LICENSE` | MIT 開源授權條款（Copyright (c) 2026 qw181112） | 是 |
 | `tests/LongCaptureTests.cs` | 零依賴長截圖拼接演算法自動化測試 | 是 |
 | `.github/workflows/ci.yml` | GitHub Actions Windows 自動編譯與測試 CI | 是 |
+| `.github/workflows/release.yml` | 推送 `v*` 標籤時自動編譯、驗測並發佈 Release 與 SHA256 | 是 |
+| `assets/editor_preview.png` | README 用深色標註編輯器實機預覽圖 | 是 |
 | `.gitignore` | 排除 `.exe`、Log、暫存檔與本機實驗目錄 | 是 |
 | `QuickSnip.exe` | 編譯產出的主程式執行檔（由 `build.bat` 生成） | **否（不上傳）** |
 | `app.ico` | 由 `make_icon.ps1` 生成的應用程式圖示 | **否（可重建）** |
@@ -86,8 +88,7 @@
 
 ## 6. 版本演進與後續規劃
 
-- **目前階段**：v1.0.0 正式版就緒（已補齊家族風格 `README.md`、MIT `LICENSE`、`tests/LongCaptureTests.cs`、`.github/workflows/ci.yml` 與本地 Git 初始化，對應遠端 `https://github.com/qw181112/quicksnip`）。
+- **目前階段**：v1.0.0 正式發佈（CI Quality Gate 綠燈、自動雲端編譯 Release 含 SHA256、`README.md` 實機預覽圖與個人首頁 Pinned 全部到位）。
 - **待辦／可選方向**：
-  - [ ] 推送至 GitHub 公開倉庫並更新個人主頁 `qw181112/README.md`。
   - [ ] 視日常需求評估 v1.1 離線 OCR（Windows 內建 `Windows.Media.Ocr`）或自訂快捷鍵。
   - [ ] 後續新功能實驗統一放 `local_lab/` 驗證後再合入 `QuickSnip.cs`。

@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate application icon
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\make_icon.ps1
+          if (-not (Test-Path .\app.ico)) { throw "app.ico was not generated" }
+
+      - name: Compile QuickSnip.exe
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /utf8output /codepage:65001 /target:winexe /optimize+ /win32manifest:app.manifest /win32icon:app.ico /out:QuickSnip.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll QuickSnip.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run zero-dependency LongCaptureTests before release
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /utf8output /codepage:65001 /target:exe /out:LongCaptureTests.exe /reference:System.Drawing.dll tests\LongCaptureTests.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\LongCaptureTests.exe .\QuickSnip.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Generate SHA256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path .\QuickSnip.exe -Algorithm SHA256).Hash
+          Set-Content -Path .\SHA256SUMS.txt -Value "$hash  QuickSnip.exe" -Encoding UTF8
+          Get-Content .\SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $hash = (Get-FileHash -Path .\QuickSnip.exe -Algorithm SHA256).Hash
+          $notes = @"
+          ## ✂️ QuickSnip $tag
+
+          由 GitHub Actions 在乾淨 `windows-latest` 環境透過 Windows 內建 `.NET Framework 4.x` (`csc.exe`) 自動編譯並通過自動化測試後發佈。
+
+          ### 主要特色
+          - **零外部相依、免安裝**：下載 `QuickSnip.exe` 直接雙擊即可常駐系統列（`F1` 一般截圖 / `Shift+F1` 滾動長截圖）。
+          - **像素級精準長截圖**：全重疊區逐像素比對＋多候選高密度精搜，避開固定導覽列與右側 sticky 元件。
+          - **PerMonitorV2 深色標註編輯器**：8 類工具（含形狀與實線／虛線極簡分段膠囊）、全透明所見即所得文字輸入與中文 IME 游標跟隨。
+          - **桌面釘選貼圖**：置頂無邊框視窗，支援縮放與 `Ctrl + 滾輪` 調透明度。
+
+          ### 檔案校驗（SHA256）
+          ``````text
+          $hash  QuickSnip.exe
+          ``````
+          "@
+          Set-Content -Path .\release_notes.md -Value $notes -Encoding UTF8
+          gh release create $tag .\QuickSnip.exe .\SHA256SUMS.txt --title "QuickSnip $tag" --notes-file .\release_notes.md
