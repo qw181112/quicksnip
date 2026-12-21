@@ -1,0 +1,26 @@
+# 編譯與執行產物（不上傳，由 build.bat / make_icon.ps1 隨時重建）
+*.exe
+*.dll
+*.pdb
+QuickSnip.exe
+app.ico
+
+# 執行與建置日誌
+build_log.txt
+long_capture_log.txt
+*.log
+
+# 本機實驗室、個人腳本與環境密鑰
+local_lab/
+.agents/
+.env
+.env.*
+
+# IDE、建置與 Windows 系統暫存檔
+.vs/
+bin/
+obj/
+*.tmp
+*.bak
+Thumbs.db
+Desktop.ini

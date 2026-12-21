@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate application icon
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\make_icon.ps1
+          if (-not (Test-Path .\app.ico)) { throw "app.ico was not generated" }
+
+      - name: Compile QuickSnip.cs with built-in .NET Framework csc.exe
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /utf8output /codepage:65001 /target:winexe /optimize+ /win32manifest:app.manifest /win32icon:app.ico /out:QuickSnip.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll QuickSnip.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and run zero-dependency LongCaptureTests
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /utf8output /codepage:65001 /target:exe /out:LongCaptureTests.exe /reference:System.Drawing.dll tests\LongCaptureTests.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\LongCaptureTests.exe .\QuickSnip.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
