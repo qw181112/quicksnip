@@ -17,6 +17,86 @@ namespace QuickSnip
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+        private const uint MONITOR_DEFAULTTONEAREST = 2;
+        private const int MDT_EFFECTIVE_DPI = 0;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint
+        {
+            public int X;
+            public int Y;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(NativePoint pt, uint dwFlags);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        public static float GetDpiScale(Control fallbackControl, Point screenPoint)
+        {
+            try
+            {
+                NativePoint pt = new NativePoint();
+                pt.X = screenPoint.X;
+                pt.Y = screenPoint.Y;
+                IntPtr hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                if (hMon != IntPtr.Zero)
+                {
+                    uint dpiX;
+                    uint dpiY;
+                    if (GetDpiForMonitor(hMon, MDT_EFFECTIVE_DPI, out dpiX, out dpiY) == 0 && dpiX >= 96)
+                    {
+                        return dpiX / 96f;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (fallbackControl != null)
+            {
+                try
+                {
+                    uint winDpi = GetDpiForWindow(fallbackControl.Handle);
+                    if (winDpi >= 96)
+                    {
+                        return winDpi / 96f;
+                    }
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    using (Graphics g = fallbackControl.CreateGraphics())
+                    {
+                        if (g.DpiX >= 96f)
+                        {
+                            return g.DpiX / 96f;
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            return 1f;
+        }
+
+        public static float GetPrimaryScreenDpiScale(Control fallbackControl)
+        {
+            Rectangle primaryBounds = Screen.PrimaryScreen.Bounds;
+            Point center = new Point(primaryBounds.Left + primaryBounds.Width / 2, primaryBounds.Top + primaryBounds.Height / 2);
+            return GetDpiScale(fallbackControl, center);
+        }
+
         public static void EnableDarkTitleBar(IntPtr handle)
         {
             try
@@ -665,7 +745,7 @@ namespace QuickSnip
 
         public LongCaptureStatusForm(Rectangle captureRect)
         {
-            using (Graphics g = CreateGraphics()) { _dpi = g.DpiX / 96f; }
+            _dpi = UiHelper.GetDpiScale(this, new Point(captureRect.Left + captureRect.Width / 2, captureRect.Top + captureRect.Height / 2));
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -1419,7 +1499,7 @@ namespace QuickSnip
             _previewBitmap = previewBitmap;
             _fileName = fileName;
 
-            using (Graphics g = CreateGraphics()) { _dpi = g.DpiX / 96f; }
+            _dpi = UiHelper.GetPrimaryScreenDpiScale(this);
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -2174,7 +2254,7 @@ namespace QuickSnip
             _filePath = filePath;
             _ownedIcon = appIcon;
 
-            using (Graphics g = CreateGraphics()) { _dpi = g.DpiX / 96f; }
+            _dpi = UiHelper.GetPrimaryScreenDpiScale(this);
 
             Text = "QuickSnip 標註編輯 — " + Path.GetFileName(filePath);
             if (_ownedIcon != null) Icon = _ownedIcon;
@@ -3653,7 +3733,7 @@ namespace QuickSnip
         public CaptureForm(Bitmap screenBitmap, Rectangle virtualBounds, bool startInLongMode)
         {
             _screenBitmap = screenBitmap; _virtualBounds = virtualBounds; IsLongCaptureMode = startInLongMode;
-            using (Graphics g = CreateGraphics()) { _dpi = g.DpiX / 96f; }
+            _dpi = UiHelper.GetDpiScale(this, Cursor.Position);
 
             FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual;
             Bounds = virtualBounds; TopMost = true; ShowInTaskbar = false;

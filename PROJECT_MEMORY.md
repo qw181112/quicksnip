@@ -20,7 +20,7 @@
 
 | 檔案 | 說明 | 是否納入版控 |
 | --- | --- | --- |
-| `QuickSnip.cs` | 主程式完整原始碼（約 3,793 行） | 是 |
+| `QuickSnip.cs` | 主程式完整原始碼（約 3,873 行） | 是 |
 | `app.manifest` | PerMonitorV2 高 DPI 應用程式資訊清單 | 是 |
 | `make_icon.ps1` | 透過 PowerShell 動態產生 `app.ico` 圖示 | 是 |
 | `build.bat` | 一鍵關閉舊程序、產生圖示、編譯並啟動 `QuickSnip.exe` | 是 |
@@ -83,6 +83,9 @@
   - **升級標註編輯器文字工具為全透明 WYSIWYG 與工具列精簡重構**：
     - 捨棄不透明實心灰底 `TextBox`，改以自訂 `ImeProxyTextBox` 專責承載鍵盤與繁中 IME 組字視窗：維持完整邏輯寬高與字體（避免 Windows 11 新注音退回螢幕 `(0,0)`），並透過 `SetWindowRgn(0,0,0,0)` 達成 100% 畫面隱形與滑鼠點擊穿透，搭配 `imm32.dll`（`ImmSetCompositionWindow` / `ImmSetCandidateWindow`）雙重鎖定組字與選字框於游標處；畫布改由 `DrawActiveTextOverlay()` 即時繪製全透明背景、圓角藍色虛線框、預覽文字與高對比閃爍游標，並新增 `AutoFitActiveTextRect()` 隨文字內容自動延展寬高，編輯與存檔採一致的 `GenericTypographic` 排版零跳動；角點縮放與字級按鈕改為等比例聯動（字體上限 `180px`），到達上下限時虛線框同步停住不再拉歪。
     - 主工具列將「框選」「圈選」合併為單一「形狀」按鈕，並在次工具列改用極簡視覺減法：移除重複文字標籤、以 `1px` 垂直分隔線分組、使用純圖示分段膠囊（`SegmentedToggle`：`[□|○]`、`[──|--]`）並將次工具列選中態降噪為低調亮灰底，拉出主次視覺層次。
+- **2026-12-23｜修復 4K 高 DPI 環境開機自啟後介面縮水 50%**：
+  - 根因：`LongCaptureStatusForm`、`CaptureToastForm`、`EditorForm` 與 `CaptureForm` 原先皆透過 `CreateGraphics().DpiX / 96f` 取得縮放比，但底層 `GetDeviceCaps(LOGPIXELSX)` 會永遠快取行程剛啟動時的系統 DPI；在 4K 200%（`192 DPI`）環境下透過 `QuickSnip_Admin` 排程於開機登入初期啟動時，若顯示器縮放尚未就緒，整個行程會鎖死在 `96 DPI`（`_dpi = 1.0f`），造成系統標題列正常 200% 但程式 UI 全面縮水一半。
+  - 解法：在 `UiHelper` 新增 `GetDpiScale()` 與 `GetPrimaryScreenDpiScale()`，優先以 `user32.dll` `MonitorFromPoint` 搭配 `shcore.dll` `GetDpiForMonitor(MDT_EFFECTIVE_DPI)` 即時讀取目標螢幕真實 DPI（必要時依序退回 `GetDpiForWindow` 與 `CreateGraphics().DpiX`），並全面套用於上述 4 個視窗。
 
 ---
 
