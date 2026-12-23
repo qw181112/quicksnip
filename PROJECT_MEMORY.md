@@ -91,7 +91,7 @@
 
 ## 6. 版本演進與後續規劃
 
-- **目前階段**：v1.0.0 正式發佈（CI Quality Gate 綠燈、自動雲端編譯 Release 含 SHA256、`README.md` 實機預覽圖與個人首頁 Pinned 全部到位）。
+- **目前階段**：v1.0.1 正式發佈（修復 4K 高 DPI 環境開機自啟介面縮水、升級新版 `README.md`，CI Quality Gate 綠燈與自動雲端編譯 Release 含 SHA256）。
 - **待辦／可選方向**：
   - [ ] 視日常需求評估 v1.1 離線 OCR（Windows 內建 `Windows.Media.Ocr`）或自訂快捷鍵。
   - [ ] 後續新功能實驗統一放 `local_lab/` 驗證後再合入 `QuickSnip.cs`。
