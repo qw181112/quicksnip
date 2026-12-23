@@ -5,7 +5,12 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -184,7 +189,9 @@ namespace QuickSnip
         private const int WM_HOTKEY = 0x0312;
         private const int HOTKEY_ID_NORMAL = 9001;
         private const int HOTKEY_ID_LONG = 9002;
+        private const int HOTKEY_ID_FULLPAGE = 9003;
         private const uint MOD_NONE = 0x0000;
+        private const uint MOD_ALT = 0x0001;
         private const uint MOD_SHIFT = 0x0004;
         private const uint VK_F1 = 0x70;
 
@@ -196,8 +203,10 @@ namespace QuickSnip
 
         public event EventHandler NormalHotkeyPressed;
         public event EventHandler LongHotkeyPressed;
+        public event EventHandler FullPageHotkeyPressed;
         public bool IsNormalRegistered { get; private set; }
         public bool IsLongRegistered { get; private set; }
+        public bool IsFullPageRegistered { get; private set; }
 
         public HotkeyWindow()
         {
@@ -205,6 +214,7 @@ namespace QuickSnip
             CreateHandle(cp);
             IsNormalRegistered = RegisterHotKey(Handle, HOTKEY_ID_NORMAL, MOD_NONE, VK_F1);
             IsLongRegistered = RegisterHotKey(Handle, HOTKEY_ID_LONG, MOD_SHIFT, VK_F1);
+            IsFullPageRegistered = RegisterHotKey(Handle, HOTKEY_ID_FULLPAGE, MOD_ALT, VK_F1);
         }
 
         protected override void WndProc(ref Message m)
@@ -220,6 +230,11 @@ namespace QuickSnip
                 else if (id == HOTKEY_ID_LONG)
                 {
                     EventHandler handler = LongHotkeyPressed;
+                    if (handler != null) handler(this, EventArgs.Empty);
+                }
+                else if (id == HOTKEY_ID_FULLPAGE)
+                {
+                    EventHandler handler = FullPageHotkeyPressed;
                     if (handler != null) handler(this, EventArgs.Empty);
                 }
             }
@@ -238,6 +253,11 @@ namespace QuickSnip
                 UnregisterHotKey(Handle, HOTKEY_ID_LONG);
                 IsLongRegistered = false;
             }
+            if (IsFullPageRegistered)
+            {
+                UnregisterHotKey(Handle, HOTKEY_ID_FULLPAGE);
+                IsFullPageRegistered = false;
+            }
             DestroyHandle();
         }
     }
@@ -246,8 +266,38 @@ namespace QuickSnip
     static class LongCaptureEngine
     {
         private const uint MOUSEEVENTF_WHEEL = 0x0800;
+        private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+        private const byte VK_CONTROL_KEY = 0x11;
+        private const byte VK_HOME_KEY = 0x24;
         private const int VK_ESCAPE = 0x1B;
         private const int VK_RBUTTON = 0x02;
+        private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out WinRect lpRect);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out WinRect pvAttribute, int cbAttribute);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
         [DllImport("user32.dll")]
         private static extern bool SetCursorPos(int X, int Y);
@@ -531,15 +581,88 @@ namespace QuickSnip
             return true;
         }
 
+        public static Rectangle GetForegroundCaptureRect()
+        {
+            IntPtr hwnd = GetForegroundWindow();
+            Rectangle fallback = Screen.FromPoint(Cursor.Position).WorkingArea;
+            if (hwnd == IntPtr.Zero) return fallback;
+
+            uint pid = 0;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == (uint)Process.GetCurrentProcess().Id) return fallback;
+
+            WinRect wr;
+            int hr = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out wr, Marshal.SizeOf(typeof(WinRect)));
+            if (hr != 0 && !GetWindowRect(hwnd, out wr))
+            {
+                return fallback;
+            }
+
+            Rectangle winBounds = Rectangle.FromLTRB(wr.Left, wr.Top, wr.Right, wr.Bottom);
+            Screen scr = Screen.FromRectangle(winBounds);
+            Rectangle work = scr.WorkingArea;
+            bool isFullScreen = winBounds.Width >= scr.Bounds.Width - 4 && winBounds.Height >= scr.Bounds.Height - 4;
+            Rectangle clipped = isFullScreen ? Rectangle.Intersect(winBounds, scr.Bounds) : Rectangle.Intersect(winBounds, work);
+            if (clipped.Width < 200 || clipped.Height < 200) return fallback;
+
+            string procName = "";
+            try
+            {
+                using (Process p = Process.GetProcessById((int)pid))
+                {
+                    procName = (p.ProcessName ?? "").ToLowerInvariant();
+                }
+            }
+            catch
+            {
+            }
+
+            bool isBrowser = procName == "msedge" || procName == "chrome" || procName == "firefox" ||
+                             procName == "brave" || procName == "vivaldi" || procName == "opera" || procName == "arc";
+
+            Point center = new Point(clipped.Left + clipped.Width / 2, clipped.Top + clipped.Height / 2);
+            float dpi = UiHelper.GetDpiScale(null, center);
+
+            int topTrim = isFullScreen ? 0 : (int)Math.Round((isBrowser ? 88f : 34f) * dpi);
+            int rightTrim = (int)Math.Round(18f * dpi);
+            int sideMargin = Math.Max(2, (int)Math.Round(2f * dpi));
+
+            int x = clipped.Left + sideMargin;
+            int y = clipped.Top + topTrim;
+            int w = clipped.Width - sideMargin - rightTrim;
+            int h = clipped.Height - topTrim - sideMargin;
+            if (w < 160 || h < 160) return clipped;
+
+            return new Rectangle(x, y, w, h);
+        }
+
+        private static void ScrollToTop(int cx, int cy)
+        {
+            SetCursorPos(cx, cy);
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+            Thread.Sleep(60);
+            keybd_event(VK_CONTROL_KEY, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_HOME_KEY, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_HOME_KEY, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(VK_CONTROL_KEY, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            Thread.Sleep(380);
+        }
+
         public static Bitmap Run(Rectangle screenRect)
+        {
+            return Run(screenRect, false);
+        }
+
+        public static Bitmap Run(Rectangle screenRect, bool scrollToTopFirst)
         {
             List<Bitmap> slices = new List<Bitmap>();
             Bitmap prevFrame = null;
             byte[] prevBytes = null;
             int stride = 0;
             int totalHeight = 0;
-            int maxFrames = 150;
-            int maxTotalHeight = 40000;
+            int maxFrames = 350;
+            int maxTotalHeight = 65000;
             int noChangeStreak = 0;
             int bottomMargin = Math.Min(12, Math.Max(0, screenRect.Height / 20));
             List<string> logLines = new List<string>();
@@ -556,17 +679,22 @@ namespace QuickSnip
                 Thread.Sleep(150);
                 ClearKeyStates();
 
+                // 滑鼠停在框選區左側安全空白處，避開卡片中間的進度條/互動元件
+                int cx = screenRect.Left + Math.Max(12, Math.Min(36, screenRect.Width / 20));
+                int cy = screenRect.Top + screenRect.Height / 2;
+                if (scrollToTopFirst)
+                {
+                    ScrollToTop(cx, cy);
+                }
+
                 prevFrame = CaptureRegion(screenRect);
                 prevBytes = ExtractRgbBytes(prevFrame, out stride);
                 int initH = prevFrame.Height - bottomMargin;
                 slices.Add(prevFrame.Clone(new Rectangle(0, 0, prevFrame.Width, initH), PixelFormat.Format32bppArgb));
                 totalHeight = initH;
                 statusForm.UpdateProgress(slices.Count, totalHeight);
-                logLines.Add(string.Format("Start: rect={0}x{1}", screenRect.Width, screenRect.Height));
+                logLines.Add(string.Format("Start: rect={0}x{1} scrollToTop={2}", screenRect.Width, screenRect.Height, scrollToTopFirst));
 
-                // 滑鼠停在框選區左側安全空白處，避開卡片中間的進度條/互動元件
-                int cx = screenRect.Left + Math.Max(12, Math.Min(36, screenRect.Width / 20));
-                int cy = screenRect.Top + screenRect.Height / 2;
                 SetCursorPos(cx, cy);
 
                 for (int step = 0; step < maxFrames; step++)
@@ -835,6 +963,516 @@ namespace QuickSnip
         }
     }
 
+    // 透過本機 Edge / Chrome 無頭模式與 CDP 擷取整頁網頁（零外部依賴）
+    static class WebPageCaptureEngine
+    {
+        public static string FindChromiumBrowser()
+        {
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] candidates = new string[]
+            {
+                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                Path.Combine(localApp, @"Microsoft\Edge\Application\msedge.exe"),
+                Path.Combine(localApp, @"Google\Chrome\Application\chrome.exe")
+            };
+
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (File.Exists(candidates[i])) return candidates[i];
+            }
+            return null;
+        }
+
+        private static int GetFreeTcpPort()
+        {
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return port;
+        }
+
+        private static string WaitForPageWebSocketUrl(int port, int timeoutMs)
+        {
+            string listUrl = string.Format("http://127.0.0.1:{0}/json/list", port);
+            Stopwatch sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                try
+                {
+                    using (WebClient wc = new WebClient())
+                    {
+                        wc.Encoding = Encoding.UTF8;
+                        string json = wc.DownloadString(listUrl);
+                        MatchCollection blocks = Regex.Matches(json, @"\{[^{}]*""type""\s*:\s*""page""[^{}]*\}", RegexOptions.Singleline);
+                        for (int i = 0; i < blocks.Count; i++)
+                        {
+                            Match m = Regex.Match(blocks[i].Value, @"""webSocketDebuggerUrl""\s*:\s*""([^""]+)""");
+                            if (m.Success) return m.Groups[1].Value;
+                        }
+                    }
+                }
+                catch
+                {
+                }
+                Thread.Sleep(150);
+            }
+            return null;
+        }
+
+        private static void SendCdpCommand(ClientWebSocket ws, string json, CancellationToken ct)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct).GetAwaiter().GetResult();
+        }
+
+        private static string ReceiveCdpMessage(ClientWebSocket ws, CancellationToken ct)
+        {
+            byte[] buffer = new byte[65536];
+            using (MemoryStream ms = new MemoryStream())
+            {
+                while (true)
+                {
+                    WebSocketReceiveResult res = ws.ReceiveAsync(new ArraySegment<byte>(buffer), ct).GetAwaiter().GetResult();
+                    if (res.MessageType == WebSocketMessageType.Close) return null;
+                    if (res.Count > 0) ms.Write(buffer, 0, res.Count);
+                    if (res.EndOfMessage) break;
+                }
+                return Encoding.UTF8.GetString(ms.ToArray());
+            }
+        }
+
+        private static string WaitForCdpResponse(ClientWebSocket ws, int expectedId, CancellationToken ct)
+        {
+            string idToken1 = "\"id\":" + expectedId;
+            string idToken2 = "\"id\": " + expectedId;
+            while (true)
+            {
+                string msg = ReceiveCdpMessage(ws, ct);
+                if (msg == null) return null;
+                if (msg.IndexOf(idToken1, StringComparison.Ordinal) >= 0 ||
+                    msg.IndexOf(idToken2, StringComparison.Ordinal) >= 0)
+                {
+                    return msg;
+                }
+            }
+        }
+
+        public static Bitmap CaptureFullPage(string url, int viewportWidth, int waitSeconds, Action<string> reportStatus)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                throw new ArgumentException("請輸入有效的網址。");
+            }
+
+            string normalizedUrl = url.Trim();
+            if (!normalizedUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !normalizedUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                !normalizedUrl.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedUrl = "https://" + normalizedUrl;
+            }
+
+            string browserPath = FindChromiumBrowser();
+            if (string.IsNullOrEmpty(browserPath))
+            {
+                throw new InvalidOperationException("找不到本機 Microsoft Edge 或 Google Chrome，無法執行無頭整頁截圖。");
+            }
+
+            int port = GetFreeTcpPort();
+            string profileDir = Path.Combine(Path.GetTempPath(), "QuickSnip_WebCap_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(profileDir);
+
+            Process browserProc = null;
+            try
+            {
+                if (reportStatus != null) reportStatus("正在啟動背景無頭瀏覽器...");
+
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = browserPath;
+                psi.Arguments = string.Format(
+                    "--headless=new --disable-gpu --no-sandbox --no-first-run --no-default-browser-check --hide-scrollbars --disable-extensions --remote-allow-origins=* --remote-debugging-port={0} --user-data-dir=\"{1}\" --window-size={2},900 --force-device-scale-factor=1 \"{3}\"",
+                    port, profileDir, viewportWidth, normalizedUrl.Replace("\"", ""));
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                browserProc = Process.Start(psi);
+
+                string wsUrl = WaitForPageWebSocketUrl(port, 12000);
+                if (string.IsNullOrEmpty(wsUrl))
+                {
+                    throw new InvalidOperationException("無法連線至背景瀏覽器除錯介面（逾時）。");
+                }
+
+                using (CancellationTokenSource cts = new CancellationTokenSource(60000))
+                using (ClientWebSocket ws = new ClientWebSocket())
+                {
+                    ws.ConnectAsync(new Uri(wsUrl), cts.Token).GetAwaiter().GetResult();
+
+                    int reqId = 1;
+                    string mobileFlag = (viewportWidth <= 500) ? "true" : "false";
+                    string metricsCmd = string.Format(
+                        "{{\"id\":{0},\"method\":\"Emulation.setDeviceMetricsOverride\",\"params\":{{\"width\":{1},\"height\":900,\"deviceScaleFactor\":1,\"mobile\":{2}}}}}",
+                        reqId, viewportWidth, mobileFlag);
+                    SendCdpCommand(ws, metricsCmd, cts.Token);
+                    WaitForCdpResponse(ws, reqId, cts.Token);
+                    reqId++;
+
+                    if (reportStatus != null) reportStatus("正在等待網頁載入完成...");
+                    Stopwatch loadSw = Stopwatch.StartNew();
+                    while (loadSw.ElapsedMilliseconds < 20000)
+                    {
+                        string evalCmd = string.Format(
+                            "{{\"id\":{0},\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"document.readyState\",\"returnByValue\":true}}}}",
+                            reqId);
+                        SendCdpCommand(ws, evalCmd, cts.Token);
+                        string evalResp = WaitForCdpResponse(ws, reqId, cts.Token);
+                        reqId++;
+                        if (evalResp != null && evalResp.IndexOf("\"complete\"", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            break;
+                        }
+                        Thread.Sleep(250);
+                    }
+
+                    int extraWaitMs = Math.Max(0, waitSeconds) * 1000;
+                    if (extraWaitMs > 0)
+                    {
+                        if (reportStatus != null) reportStatus(string.Format("等待動態圖表與內容渲染（{0} 秒）...", waitSeconds));
+                        Thread.Sleep(extraWaitMs);
+                    }
+
+                    if (reportStatus != null) reportStatus("正在擷取完整網頁原圖...");
+                    int shotId = reqId++;
+                    string shotCmd = string.Format(
+                        "{{\"id\":{0},\"method\":\"Page.captureScreenshot\",\"params\":{{\"format\":\"png\",\"captureBeyondViewport\":true,\"fromSurface\":true}}}}",
+                        shotId);
+                    SendCdpCommand(ws, shotCmd, cts.Token);
+                    string shotResp = WaitForCdpResponse(ws, shotId, cts.Token);
+                    if (string.IsNullOrEmpty(shotResp))
+                    {
+                        throw new InvalidOperationException("背景瀏覽器未回傳截圖資料。");
+                    }
+
+                    int dataKeyIdx = shotResp.IndexOf("\"data\":\"", StringComparison.Ordinal);
+                    if (dataKeyIdx < 0)
+                    {
+                        throw new InvalidOperationException("整頁截圖失敗：" + (shotResp.Length > 200 ? shotResp.Substring(0, 200) : shotResp));
+                    }
+                    int b64Start = dataKeyIdx + 8;
+                    int b64End = shotResp.IndexOf('"', b64Start);
+                    if (b64End <= b64Start)
+                    {
+                        throw new InvalidOperationException("無法解析截圖影像資料。");
+                    }
+
+                    string base64 = shotResp.Substring(b64Start, b64End - b64Start);
+                    byte[] pngBytes = Convert.FromBase64String(base64);
+                    using (MemoryStream ms = new MemoryStream(pngBytes))
+                    using (Image img = Image.FromStream(ms))
+                    {
+                        return new Bitmap(img);
+                    }
+                }
+            }
+            finally
+            {
+                if (browserProc != null)
+                {
+                    try
+                    {
+                        if (!browserProc.HasExited) browserProc.Kill();
+                        browserProc.WaitForExit(1500);
+                    }
+                    catch { }
+                    browserProc.Dispose();
+                }
+
+                try
+                {
+                    if (Directory.Exists(profileDir)) Directory.Delete(profileDir, true);
+                }
+                catch { }
+            }
+        }
+    }
+
+    // 貼網址秒拍完整網頁之深色高 DPI 對話框
+    class WebUrlCaptureDialog : Form
+    {
+        private readonly float _dpi;
+        private readonly TextBox _urlBox;
+        private readonly ComboBox _widthCombo;
+        private readonly NumericUpDown _waitNumeric;
+        private readonly Label _statusLabel;
+        private readonly Button _captureBtn;
+        private readonly Button _cancelBtn;
+        private readonly Font _labelFont;
+        private readonly Font _inputFont;
+        private readonly Font _hintFont;
+        private bool _isRunning;
+
+        public Bitmap CapturedBitmap { get; private set; }
+
+        private int S(float px) { return (int)Math.Round(px * _dpi); }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UiHelper.EnableDarkTitleBar(Handle);
+        }
+
+        public WebUrlCaptureDialog(Icon appIcon)
+        {
+            _dpi = UiHelper.GetPrimaryScreenDpiScale(this);
+
+            Text = "QuickSnip — 貼網址秒拍完整網頁";
+            if (appIcon != null) Icon = appIcon;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(26, 29, 35);
+            ForeColor = Color.White;
+            ClientSize = new Size(S(520), S(230));
+
+            _labelFont = new Font("Microsoft JhengHei UI", Math.Max(12f, 13f * _dpi), FontStyle.Regular, GraphicsUnit.Pixel);
+            _inputFont = new Font("Segoe UI", Math.Max(12f, 13f * _dpi), FontStyle.Regular, GraphicsUnit.Pixel);
+            _hintFont = new Font("Microsoft JhengHei UI", Math.Max(11f, 11.5f * _dpi), FontStyle.Regular, GraphicsUnit.Pixel);
+            Font labelFont = _labelFont;
+            Font inputFont = _inputFont;
+            Font hintFont = _hintFont;
+
+            Label urlLabel = new Label();
+            urlLabel.Text = "網頁網址（若已複製網址會自動填入）：";
+            urlLabel.Font = labelFont;
+            urlLabel.ForeColor = Color.FromArgb(215, 222, 232);
+            urlLabel.AutoSize = true;
+            urlLabel.Location = new Point(S(20), S(18));
+            Controls.Add(urlLabel);
+
+            _urlBox = new TextBox();
+            _urlBox.Font = inputFont;
+            _urlBox.BackColor = Color.FromArgb(38, 42, 52);
+            _urlBox.ForeColor = Color.White;
+            _urlBox.BorderStyle = BorderStyle.FixedSingle;
+            _urlBox.Location = new Point(S(20), S(44));
+            _urlBox.Size = new Size(S(480), S(28));
+            try
+            {
+                if (Clipboard.ContainsText())
+                {
+                    string clip = Clipboard.GetText().Trim();
+                    if (clip.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        clip.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _urlBox.Text = clip;
+                    }
+                }
+            }
+            catch { }
+            Controls.Add(_urlBox);
+
+            Label widthLabel = new Label();
+            widthLabel.Text = "視窗寬度：";
+            widthLabel.Font = labelFont;
+            widthLabel.ForeColor = Color.FromArgb(215, 222, 232);
+            widthLabel.AutoSize = true;
+            widthLabel.Location = new Point(S(20), S(90));
+            Controls.Add(widthLabel);
+
+            _widthCombo = new ComboBox();
+            _widthCombo.Font = hintFont;
+            _widthCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            _widthCombo.BackColor = Color.FromArgb(38, 42, 52);
+            _widthCombo.ForeColor = Color.White;
+            _widthCombo.FlatStyle = FlatStyle.Flat;
+            _widthCombo.Items.AddRange(new object[]
+            {
+                "1440 px（桌面標準）",
+                "1920 px（寬螢幕）",
+                "1280 px（筆電）",
+                "390 px（手機版）"
+            });
+            _widthCombo.SelectedIndex = 0;
+            _widthCombo.Location = new Point(S(96), S(86));
+            _widthCombo.Size = new Size(S(175), S(26));
+            Controls.Add(_widthCombo);
+
+            Label waitLabel = new Label();
+            waitLabel.Text = "載入等待（秒）：";
+            waitLabel.Font = labelFont;
+            waitLabel.ForeColor = Color.FromArgb(215, 222, 232);
+            waitLabel.AutoSize = true;
+            waitLabel.Location = new Point(S(295), S(90));
+            Controls.Add(waitLabel);
+
+            _waitNumeric = new NumericUpDown();
+            _waitNumeric.Font = inputFont;
+            _waitNumeric.BackColor = Color.FromArgb(38, 42, 52);
+            _waitNumeric.ForeColor = Color.White;
+            _waitNumeric.Minimum = 0;
+            _waitNumeric.Maximum = 15;
+            _waitNumeric.Value = 2;
+            _waitNumeric.Location = new Point(S(418), S(86));
+            _waitNumeric.Size = new Size(S(82), S(26));
+            Controls.Add(_waitNumeric);
+
+            _statusLabel = new Label();
+            _statusLabel.Text = "提示：不靠捲動拼接、零接縫拍到最尾巴（適合公開網址）。";
+            _statusLabel.Font = hintFont;
+            _statusLabel.ForeColor = Color.FromArgb(148, 160, 178);
+            _statusLabel.Location = new Point(S(20), S(132));
+            _statusLabel.Size = new Size(S(480), S(24));
+            Controls.Add(_statusLabel);
+
+            _captureBtn = new Button();
+            _captureBtn.Text = "開始整頁截圖";
+            _captureBtn.Font = labelFont;
+            _captureBtn.FlatStyle = FlatStyle.Flat;
+            _captureBtn.FlatAppearance.BorderSize = 0;
+            _captureBtn.BackColor = Color.FromArgb(10, 132, 255);
+            _captureBtn.ForeColor = Color.White;
+            _captureBtn.Cursor = Cursors.Hand;
+            _captureBtn.Size = new Size(S(136), S(34));
+            _captureBtn.Location = new Point(S(260), S(174));
+            _captureBtn.Click += OnCaptureClick;
+            Controls.Add(_captureBtn);
+
+            _cancelBtn = new Button();
+            _cancelBtn.Text = "取消";
+            _cancelBtn.Font = labelFont;
+            _cancelBtn.FlatStyle = FlatStyle.Flat;
+            _cancelBtn.FlatAppearance.BorderColor = Color.FromArgb(72, 78, 92);
+            _cancelBtn.BackColor = Color.FromArgb(44, 48, 58);
+            _cancelBtn.ForeColor = Color.White;
+            _cancelBtn.Cursor = Cursors.Hand;
+            _cancelBtn.Size = new Size(S(94), S(34));
+            _cancelBtn.Location = new Point(S(406), S(174));
+            _cancelBtn.Click += delegate { if (!_isRunning) { DialogResult = DialogResult.Cancel; Close(); } };
+            Controls.Add(_cancelBtn);
+
+            AcceptButton = _captureBtn;
+            CancelButton = _cancelBtn;
+
+            Shown += delegate
+            {
+                _urlBox.Focus();
+                _urlBox.SelectAll();
+            };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_labelFont != null) _labelFont.Dispose();
+                if (_inputFont != null) _inputFont.Dispose();
+                if (_hintFont != null) _hintFont.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private int GetSelectedWidth()
+        {
+            switch (_widthCombo.SelectedIndex)
+            {
+                case 1: return 1920;
+                case 2: return 1280;
+                case 3: return 390;
+                default: return 1440;
+            }
+        }
+
+        private void OnCaptureClick(object sender, EventArgs e)
+        {
+            if (_isRunning) return;
+            string url = _urlBox.Text.Trim();
+            if (string.IsNullOrEmpty(url))
+            {
+                _statusLabel.ForeColor = Color.FromArgb(255, 159, 10);
+                _statusLabel.Text = "請先輸入要截圖的網址。";
+                _urlBox.Focus();
+                return;
+            }
+
+            _isRunning = true;
+            _urlBox.Enabled = false;
+            _widthCombo.Enabled = false;
+            _waitNumeric.Enabled = false;
+            _captureBtn.Enabled = false;
+            _cancelBtn.Enabled = false;
+            _statusLabel.ForeColor = Color.FromArgb(100, 195, 255);
+            _statusLabel.Text = "準備中...";
+
+            int width = GetSelectedWidth();
+            int waitSec = (int)_waitNumeric.Value;
+
+            Thread worker = new Thread(delegate()
+            {
+                Bitmap bmp = null;
+                string errMsg = null;
+                try
+                {
+                    bmp = WebPageCaptureEngine.CaptureFullPage(url, width, waitSec, delegate(string msg)
+                    {
+                        if (!IsDisposed && IsHandleCreated)
+                        {
+                            try
+                            {
+                                BeginInvoke((MethodInvoker)delegate { _statusLabel.Text = msg; });
+                            }
+                            catch { }
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    errMsg = ex.Message;
+                }
+
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            _isRunning = false;
+                            if (bmp != null)
+                            {
+                                CapturedBitmap = bmp;
+                                DialogResult = DialogResult.OK;
+                                Close();
+                            }
+                            else
+                            {
+                                _urlBox.Enabled = true;
+                                _widthCombo.Enabled = true;
+                                _waitNumeric.Enabled = true;
+                                _captureBtn.Enabled = true;
+                                _cancelBtn.Enabled = true;
+                                _statusLabel.ForeColor = Color.FromArgb(255, 95, 86);
+                                _statusLabel.Text = "失敗：" + (errMsg ?? "未知錯誤");
+                            }
+                        });
+                    }
+                    catch
+                    {
+                        if (bmp != null) bmp.Dispose();
+                    }
+                }
+                else if (bmp != null)
+                {
+                    bmp.Dispose();
+                }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+    }
+
     class TrayApplicationContext : ApplicationContext
     {
         private const string AppName = "QuickSnip";
@@ -875,6 +1513,12 @@ namespace QuickSnip
             ToolStripMenuItem longCaptureItem = new ToolStripMenuItem("滾動長截圖 (Shift+F1)");
             longCaptureItem.Click += delegate { StartCapture(true); };
 
+            ToolStripMenuItem fullPageCaptureItem = new ToolStripMenuItem("一鍵整頁長截圖 (Alt+F1)");
+            fullPageCaptureItem.Click += delegate { StartAutoFullPageLongCapture(); };
+
+            ToolStripMenuItem webUrlCaptureItem = new ToolStripMenuItem("貼網址秒拍完整網頁...");
+            webUrlCaptureItem.Click += delegate { StartWebUrlCapture(); };
+
             _editLastMenuItem = new ToolStripMenuItem("編輯上一張截圖");
             _editLastMenuItem.Enabled = false;
             _editLastMenuItem.Click += OnEditLastClick;
@@ -899,6 +1543,9 @@ namespace QuickSnip
 
             menu.Items.Add(captureItem);
             menu.Items.Add(longCaptureItem);
+            menu.Items.Add(fullPageCaptureItem);
+            menu.Items.Add(webUrlCaptureItem);
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_editLastMenuItem);
             menu.Items.Add(_pinLastMenuItem);
             menu.Items.Add(new ToolStripSeparator());
@@ -910,7 +1557,7 @@ namespace QuickSnip
 
             _trayIcon = new NotifyIcon();
             _trayIcon.Icon = _appIcon;
-            _trayIcon.Text = "QuickSnip - F1 截圖 / Shift+F1 長截圖";
+            _trayIcon.Text = "QuickSnip - F1 截圖 / Shift+F1 長截圖 / Alt+F1 一鍵整頁";
             _trayIcon.ContextMenuStrip = menu;
             _trayIcon.Visible = true;
             _trayIcon.MouseClick += OnTrayMouseClick;
@@ -918,13 +1565,14 @@ namespace QuickSnip
             _hotkeyWindow = new HotkeyWindow();
             _hotkeyWindow.NormalHotkeyPressed += OnNormalHotkeyPressed;
             _hotkeyWindow.LongHotkeyPressed += OnLongHotkeyPressed;
+            _hotkeyWindow.FullPageHotkeyPressed += OnFullPageHotkeyPressed;
 
             if (_hotkeyWindow.IsNormalRegistered)
             {
                 _trayIcon.ShowBalloonTip(
                     2200,
                     "QuickSnip 已就緒",
-                    "按 F1 截圖（再按一下 F1 或按 Shift+F1 可切換滾動長截圖）",
+                    "F1 框選截圖 / Shift+F1 長截圖 / Alt+F1 一鍵整頁長截圖",
                     ToolTipIcon.Info);
             }
             else
@@ -984,6 +1632,74 @@ namespace QuickSnip
                 return;
             }
             StartCapture(true);
+        }
+
+        private void OnFullPageHotkeyPressed(object sender, EventArgs e)
+        {
+            if (_isCapturing) return;
+            StartAutoFullPageLongCapture();
+        }
+
+        private void StartAutoFullPageLongCapture()
+        {
+            if (_isCapturing) return;
+            CloseActiveToast();
+            _isCapturing = true;
+            try
+            {
+                Rectangle targetRect = LongCaptureEngine.GetForegroundCaptureRect();
+                using (Bitmap longBmp = LongCaptureEngine.Run(targetRect, true))
+                {
+                    if (longBmp != null)
+                    {
+                        string savedPath = SaveAndCopyBitmap(longBmp);
+                        _lastSavedPath = savedPath;
+                        _editLastMenuItem.Enabled = true;
+                        _pinLastMenuItem.Enabled = true;
+                        ShowCaptureToast(longBmp, savedPath);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _trayIcon.ShowBalloonTip(2500, "一鍵整頁截圖發生錯誤", ex.Message, ToolTipIcon.Error);
+            }
+            finally
+            {
+                _isCapturing = false;
+            }
+        }
+
+        private void StartWebUrlCapture()
+        {
+            if (_isCapturing) return;
+            CloseActiveToast();
+            _isCapturing = true;
+            try
+            {
+                using (WebUrlCaptureDialog dlg = new WebUrlCaptureDialog(_appIcon))
+                {
+                    if (dlg.ShowDialog() == DialogResult.OK && dlg.CapturedBitmap != null)
+                    {
+                        using (Bitmap webBmp = dlg.CapturedBitmap)
+                        {
+                            string savedPath = SaveAndCopyBitmap(webBmp);
+                            _lastSavedPath = savedPath;
+                            _editLastMenuItem.Enabled = true;
+                            _pinLastMenuItem.Enabled = true;
+                            ShowCaptureToast(webBmp, savedPath);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _trayIcon.ShowBalloonTip(2500, "整頁網頁截圖發生錯誤", ex.Message, ToolTipIcon.Error);
+            }
+            finally
+            {
+                _isCapturing = false;
+            }
         }
 
         private void OnEditLastClick(object sender, EventArgs e)

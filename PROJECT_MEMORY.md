@@ -10,7 +10,7 @@
 - **核心特色**：
   - 零外部相依，純 C#（.NET Framework 4.x WinForms + GDI+ + Win32 API）單檔編譯為獨立 `.exe`。
   - 系統匣常駐、單實例保護（`QuickSnip_SingleInstance_Mutex_v1`）。
-  - 全域快捷鍵：`F1` 觸發一般區域截圖、`Shift+F1` 觸發捲動長截圖。
+  - 全域快捷鍵：`F1` 觸發一般區域截圖、`Shift+F1` 觸發框選捲動長截圖、`Alt+F1` 一鍵前景視窗整頁長截圖，並支援系統匣「貼網址秒拍完整網頁」（本機 Edge/Chrome CDP 無頭整頁截圖）。
   - 內建現代化深色主題標註編輯器、浮動釘選視窗（Pin）與操作提示 Toast。
   - 支援 PerMonitorV2 高 DPI 與免 UAC 系統管理員開機自啟排程（確保在管理員權限視窗前也能觸發全域熱鍵）。
 
@@ -20,7 +20,7 @@
 
 | 檔案 | 說明 | 是否納入版控 |
 | --- | --- | --- |
-| `QuickSnip.cs` | 主程式完整原始碼（約 3,873 行） | 是 |
+| `QuickSnip.cs` | 主程式完整原始碼（約 4,587 行） | 是 |
 | `app.manifest` | PerMonitorV2 高 DPI 應用程式資訊清單 | 是 |
 | `make_icon.ps1` | 透過 PowerShell 動態產生 `app.ico` 圖示 | 是 |
 | `build.bat` | 一鍵關閉舊程序、產生圖示、編譯並啟動 `QuickSnip.exe` | 是 |
@@ -48,10 +48,12 @@
 | --- | --- | --- |
 | `UiHelper` | L15 | Win32 DWM 深色標題列設定、圓角矩形 `GraphicsPath` 繪製工具 |
 | `Program` | L56 | 程式進入點、單實例 `Mutex` 保護、全域未處理例外攔截 |
-| `HotkeyWindow` | L102 | 隱藏原生視窗，透過 `user32.dll` 註冊與監聽 `F1` / `Shift+F1` 全域熱鍵 |
-| `LongCaptureEngine` | L166 | 捲動長截圖核心引擎（自動捲動、畫面比對與無縫拼接） |
-| `LongCaptureStatusForm` | L639 | 長截圖進行中的狀態浮動視窗 |
-| `TrayApplicationContext` | L758 | 系統匣圖示、右鍵選單、截圖流程排程與生命週期管理 |
+| `HotkeyWindow` | L102 | 隱藏原生視窗，透過 `user32.dll` 註冊與監聽 `F1` / `Shift+F1` / `Alt+F1` 全域熱鍵 |
+| `LongCaptureEngine` | L166 | 捲動長截圖核心引擎（前景視窗自動裁切、自動回頂部、自動捲動與無縫拼接） |
+| `LongCaptureStatusForm` | L740 | 長截圖進行中的狀態浮動視窗 |
+| `WebPageCaptureEngine` | L920 | 零依賴本機 Edge/Chrome 無頭模式 CDP 完整網頁截圖引擎 |
+| `WebUrlCaptureDialog` | L1160 | 貼網址秒拍完整網頁之深色高 DPI 設定視窗（剪貼簿網址自動填入） |
+| `TrayApplicationContext` | L1420 | 系統匣圖示、右鍵選單、截圖流程排程與生命週期管理 |
 | `PinWindowForm` | L1251 | 截圖置頂釘選浮動視窗 |
 | `CaptureToastForm` | L1384 | 截圖完成／複製剪貼簿等輕量通知提示 |
 | `AnnotationTool` / `PillIconKind` / `ModernPillButton` / `ColorDotButton` / `SizeDotButton` / `AnnotationAction` / `SegmentedToggle` / `TextDragMode` / `ImeProxyTextBox` | L1554–2096 | 標註編輯器自繪 UI 元件、標註資料結構與透明 IME 組字代理層 |
@@ -86,12 +88,15 @@
 - **2026-12-23｜修復 4K 高 DPI 環境開機自啟後介面縮水 50%**：
   - 根因：`LongCaptureStatusForm`、`CaptureToastForm`、`EditorForm` 與 `CaptureForm` 原先皆透過 `CreateGraphics().DpiX / 96f` 取得縮放比，但底層 `GetDeviceCaps(LOGPIXELSX)` 會永遠快取行程剛啟動時的系統 DPI；在 4K 200%（`192 DPI`）環境下透過 `QuickSnip_Admin` 排程於開機登入初期啟動時，若顯示器縮放尚未就緒，整個行程會鎖死在 `96 DPI`（`_dpi = 1.0f`），造成系統標題列正常 200% 但程式 UI 全面縮水一半。
   - 解法：在 `UiHelper` 新增 `GetDpiScale()` 與 `GetPrimaryScreenDpiScale()`，優先以 `user32.dll` `MonitorFromPoint` 搭配 `shcore.dll` `GetDpiForMonitor(MDT_EFFECTIVE_DPI)` 即時讀取目標螢幕真實 DPI（必要時依序退回 `GetDpiForWindow` 與 `CreateGraphics().DpiX`），並全面套用於上述 4 個視窗。
+- **2026-12-23｜新增雙路線整頁網頁截圖（`Alt+F1` 一鍵整頁長截圖 ＋ 貼網址無頭 CDP 秒拍）**：
+  - **一鍵前景視窗整頁長截圖（`Alt+F1`）**：透過 `GetForegroundWindow` + `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` 自動偵測前景瀏覽器內容區並依即時 DPI 避開上方分頁／網址列與右側捲軸，開始前自動送出 `Ctrl+Home` 回頁首；並將長截圖上限放寬至 `maxFrames = 350`、`maxTotalHeight = 65,000px` 防止 4K 超長網頁漏截尾巴。
+  - **貼網址秒拍完整網頁（本機無頭 Edge/Chrome CDP）**：零外部相依，純 `.NET 4.x` `ClientWebSocket` 呼叫本機瀏覽器 CDP（過濾 `"type":"page"` 避開 Edge 背景擴充頁、先以 `Emulation.setDeviceMetricsOverride` 鎖定視窗寬度、再以 `Page.captureScreenshot(captureBeyondViewport: true)` 零接縫擷取整頁），並於 `finally` 強制清理暫存程序與 profile 目錄。實測 6,360px 測試頁頁尾像素 100% 命中。
 
 ---
 
 ## 6. 版本演進與後續規劃
 
-- **目前階段**：v1.0.1 正式發佈（修復 4K 高 DPI 環境開機自啟介面縮水、升級新版 `README.md`，CI Quality Gate 綠燈與自動雲端編譯 Release 含 SHA256）。
+- **目前階段**：v1.1.0 正式發佈（新增 `Alt+F1` 一鍵前景視窗整頁長截圖、本機 Edge/Chrome CDP 貼網址秒拍完整網頁、4K 高 DPI 即時適配與新版 `README.md`，CI Quality Gate 綠燈與自動雲端編譯 Release 含 SHA256）。
 - **待辦／可選方向**：
   - [ ] 視日常需求評估 v1.1 離線 OCR（Windows 內建 `Windows.Media.Ocr`）或自訂快捷鍵。
   - [ ] 後續新功能實驗統一放 `local_lab/` 驗證後再合入 `QuickSnip.cs`。
